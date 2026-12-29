@@ -1,0 +1,63 @@
+spring:
+  application:
+    name: banking-platform
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    hikari:
+      # A money-moving request holds one connection for its transaction and needs a second one for the
+      # REQUIRES_NEW audit writes, so the pool must be comfortably larger than the expected concurrency.
+      maximum-pool-size: ${DB_POOL_SIZE:30}
+  flyway:
+    # Only needed when adopting Flyway on a database that already contains tables. Set to false on a fresh
+    # production database so an unexpected non-empty schema fails fast instead of being silently baselined.
+    baseline-on-migrate: ${FLYWAY_BASELINE_ON_MIGRATE:true}
+  jpa:
+    show-sql: false
+    hibernate:
+      ddl-auto: validate
+security:
+  jwt:
+    issuer: ${JWT_ISSUER}
+    public-key: ${JWT_PUBLIC_KEY}
+    private-key: ${JWT_PRIVATE_KEY}
+    expiration: 15m
+  login:
+    max-failures: 5
+    lockout: 15m
+
+
+bank:
+  validation:
+    transaction:
+      deposit:
+        max-amount: 100000.00
+      withdrawal:
+        max-amount: 50000.00
+        min-balance:
+          CURRENT: 500
+          SAVINGS: 0
+          FIXED_DEPOSIT: 0
+      transfer:
+        max-amount: 200000.00
+        min-balance:
+          CURRENT: 500
+          SAVINGS: 0
+          FIXED_DEPOSIT: 0
+      remarks:
+        max-length: 255
+      channels:
+        enabled:
+          - BRANCH
+          - ATM
+          - UPI
+          - MOBILE
+          - WEB
+      limits:
+        CURRENT: 15000
+        SAVINGS: 20000
+        FIXED_DEPOSIT: 0
+  transaction-recovery:
+    stale-after-minutes: 10
+    fixed-delay-ms: 60000

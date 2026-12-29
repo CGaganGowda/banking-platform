@@ -1,0 +1,8 @@
+# Gitleaks fingerprints that have been reviewed and accepted, one per line.
+# Format printed by gitleaks:  <commit>:<file>:<rule-id>:<line>
+#
+# Example, if the first scan of your history reports the old TEST-ONLY JWT key that used to live in
+# src/test/resources/application-test.yml, add the fingerprint from the log here. That key was only ever
+# used by automated tests and is no longer in the code base.
+
+src/test/java/com/gagan/bank/security/RSAKeyConfigTest.java:private-key:41

@@ -1,0 +1,107 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# A newer push to the same branch/PR cancels the run that is still in progress.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # These names are what branch protection refers to: "build (h2)" and "build (postgres)".
+    name: build (${{ matrix.db }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [h2, postgres]
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: banking_test
+          POSTGRES_USER: banking
+          POSTGRES_PASSWORD: banking
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U banking -d banking_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      # Not used by the application yet; available so the Redis work needs no workflow change.
+      # Tests will read it from REDIS_HOST / REDIS_PORT (localhost / 6379).
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      # Fast leg: the test profile's in-memory H2 database (exactly what runs on a developer machine).
+      - name: Build and test (H2)
+        if: matrix.db == 'h2'
+        run: ./mvnw -B -ntp verify
+
+      # Realistic leg: the same suite against PostgreSQL. Environment variables override application-test.yml,
+      # and replace=none stops @DataJpaTest from swapping the datasource back to an embedded H2.
+      - name: Build and test (PostgreSQL)
+        if: matrix.db == 'postgres'
+        env:
+          SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5432/banking_test
+          SPRING_DATASOURCE_USERNAME: banking
+          SPRING_DATASOURCE_PASSWORD: banking
+          SPRING_DATASOURCE_DRIVER_CLASS_NAME: org.postgresql.Driver
+          SPRING_TEST_DATABASE_REPLACE: none
+        run: ./mvnw -B -ntp verify
+
+      - name: Coverage summary
+        if: always() && matrix.db == 'h2'
+        run: |
+          if [ -f target/site/jacoco/jacoco.csv ]; then
+            awk -F, 'NR>1 { im+=$4; ic+=$5; bm+=$6; bc+=$7; lm+=$8; lc+=$9 }
+              END {
+                printf "### Test coverage (H2 leg)\n\n| Metric | Covered | Total | Coverage |\n|---|---|---|---|\n";
+                printf "| Lines | %d | %d | %.1f%% |\n", lc, lc+lm, (lc+lm>0 ? 100*lc/(lc+lm) : 0);
+                printf "| Branches | %d | %d | %.1f%% |\n", bc, bc+bm, (bc+bm>0 ? 100*bc/(bc+bm) : 0);
+                printf "| Instructions | %d | %d | %.1f%% |\n", ic, ic+im, (ic+im>0 ? 100*ic/(ic+im) : 0);
+              }' target/site/jacoco/jacoco.csv >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No JaCoCo report was produced." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports-${{ matrix.db }}
+          path: |
+            target/surefire-reports/
+            target/site/jacoco/
+          if-no-files-found: ignore
+          retention-days: 14
