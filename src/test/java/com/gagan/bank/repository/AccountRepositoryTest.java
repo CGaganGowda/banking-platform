@@ -13,14 +13,15 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
+import java.sql.DatabaseMetaData;
+import java.sql.ResultSet;
+import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -217,15 +218,27 @@ public class AccountRepositoryTest {
     private JdbcTemplate jdbcTemplate;
 
     @Test
-    void shouldInspectAccountAndTransactionIndexes() {
+    void shouldHaveTheIndexesCreatedByTheMigrations() {
+        // JDBC metadata works on every database (H2 locally, PostgreSQL in CI); INFORMATION_SCHEMA views do not.
+        Set<String> transactionIndexes = jdbcTemplate.execute((ConnectionCallback<Set<String>>) connection -> {
+            DatabaseMetaData metaData = connection.getMetaData();
+            Set<String> names = new HashSet<>();
+            // H2 stores unquoted identifiers in upper case, PostgreSQL in lower case.
+            for (String table : List.of("TRANSACTIONS", "transactions")) {
+                try (ResultSet indexes = metaData.getIndexInfo(connection.getCatalog(), connection.getSchema(), table, false, false)) {
+                    while (indexes.next()) {
+                        String indexName = indexes.getString("INDEX_NAME");
+                        if (indexName != null) {
+                            names.add(indexName.toLowerCase(Locale.ROOT));
+                        }
+                    }
+                }
+            }
+            return names;
+        });
 
-        List<Map<String, Object>> indexes = jdbcTemplate.queryForList("""
-            SELECT TABLE_NAME, INDEX_NAME, COLUMN_NAME
-            FROM INFORMATION_SCHEMA.INDEX_COLUMNS
-            WHERE TABLE_NAME IN ('ACCOUNTS', 'TRANSACTIONS','CUSTOMERS','ADDRESSES','USERS')
-            ORDER BY TABLE_NAME, INDEX_NAME, ORDINAL_POSITION
-            """);
-
-        indexes.forEach(System.out::println);
+        assertNotNull(transactionIndexes);
+        assertTrue(transactionIndexes.contains("idx_transactions_status_created_at"), "missing V3 index, found: " + transactionIndexes);
+        assertTrue(transactionIndexes.contains("idx_transactions_created_at"), "missing V3 index, found: " + transactionIndexes);
     }
 }
